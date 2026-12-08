@@ -30,7 +30,9 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
-/build/
+# Solo se sube la app web compilada (build/web) para publicarla en Vercel
+/build/*
+!/build/web/
 /coverage/
 
 # Symbolication related
