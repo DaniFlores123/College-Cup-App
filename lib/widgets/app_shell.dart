@@ -44,7 +44,7 @@ class AppShell extends StatelessWidget {
             Icons.quiz_rounded),
         _NavItem('/admin/questions', 'Banco de preguntas',
             Icons.library_books_outlined, Icons.library_books_rounded),
-        _NavItem('/admin/categories', 'Categorías', Icons.category_outlined,
+        _NavItem('/admin/categories', 'Categorías y grupos', Icons.category_outlined,
             Icons.category_rounded),
         _NavItem('/admin/ads', 'Anuncios', Icons.campaign_outlined,
             Icons.campaign_rounded),

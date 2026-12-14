@@ -102,11 +102,15 @@ class Api {
   }
 
   static Future<void> saveCategory(
-      {String? id, required String name, String? description}) async {
+      {String? id,
+      required String name,
+      String? description,
+      String? groupId}) async {
     final row = {
       'name': name.trim(),
       'description':
           (description ?? '').trim().isEmpty ? null : description!.trim(),
+      'group_id': groupId,
     };
     if (id == null) {
       await sb.from('categories').insert(row);
@@ -117,6 +121,41 @@ class Api {
 
   static Future<void> deleteCategory(String id) =>
       sb.from('categories').delete().eq('id', id);
+
+  // -------------------------------------------------------- QUESTION GROUPS
+  /// Grupos de preguntas compartidas (vacío si aún no se ejecutó el SQL).
+  static Future<List<QuestionGroup>> questionGroups() async {
+    try {
+      final data = await sb.from('question_groups').select().order('name');
+      return data.map(QuestionGroup.fromMap).toList();
+    } on PostgrestException {
+      return [];
+    }
+  }
+
+  static Future<void> saveQuestionGroup(
+      {String? id, required String name, String? description}) async {
+    final row = {
+      'name': name.trim(),
+      'description':
+          (description ?? '').trim().isEmpty ? null : description!.trim(),
+    };
+    if (id == null) {
+      await sb.from('question_groups').insert(row);
+    } else {
+      await sb.from('question_groups').update(row).eq('id', id);
+    }
+  }
+
+  static Future<void> deleteQuestionGroup(String id) async {
+    try {
+      await sb.from('question_groups').delete().eq('id', id);
+    } on PostgrestException {
+      throw Exception(
+          'No se puede eliminar: este grupo tiene preguntas compartidas. '
+          'Cámbialas a otro grupo o a una categoría primero.');
+    }
+  }
 
   // ------------------------------------------------------------- QUESTIONS
   static Future<List<Question>> questions(
@@ -139,7 +178,9 @@ class Api {
 
   static Future<void> saveQuestion(Question q, {List<String> removedOptionIds = const []}) async {
     final row = {
-      'category_id': q.categoryId,
+      // Compartida -> pertenece a un grupo; exclusiva -> a una categoría
+      'category_id': q.isShared ? null : q.categoryId,
+      'group_id': q.isShared ? q.groupId : null,
       'statement': q.statement.trim(),
       'media_type': (q.mediaUrl ?? '').isEmpty ? null : q.mediaType,
       'media_url': (q.mediaUrl ?? '').isEmpty ? null : q.mediaUrl,

@@ -112,11 +112,14 @@ final router = GoRouter(
         GoRoute(
             path: '/admin/questions',
             builder: (_, s) => QuestionBankScreen(
-                initialCategoryId: s.uri.queryParameters['category'])),
+                key: ValueKey(s.uri.query),
+                initialCategoryId: s.uri.queryParameters['category'],
+                initialGroupId: s.uri.queryParameters['group'])),
         GoRoute(
           path: '/admin/questions/new',
           builder: (_, s) => QuestionEditorScreen(
-              categoryId: s.uri.queryParameters['category']),
+              categoryId: s.uri.queryParameters['category'],
+              groupId: s.uri.queryParameters['group']),
         ),
         GoRoute(
           path: '/admin/questions/:id',

@@ -6,6 +6,7 @@ import '../../services/api.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/common.dart';
+import '../../widgets/question_scope.dart';
 
 class QuizEditorScreen extends StatefulWidget {
   final String? quizId;
@@ -21,6 +22,7 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
   final _description = TextEditingController();
 
   List<CategoryItem> _cats = [];
+  List<QuestionGroup> _groups = [];
   List<Question> _bank = [];
   List<Quiz> _allQuizzes = [];
   String? _categoryId;
@@ -56,10 +58,12 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
         Api.categories(),
         Api.questions(),
         Api.quizzes(),
+        Api.questionGroups(),
       ]);
       _cats = r[0] as List<CategoryItem>;
       _bank = r[1] as List<Question>;
       _allQuizzes = r[2] as List<Quiz>;
+      _groups = r[3] as List<QuestionGroup>;
 
       if (_isNew) {
         final now = DateTime.now();
@@ -87,8 +91,11 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
 
   Question? _byId(String id) => _bank.where((q) => q.id == id).firstOrNull;
 
+  CategoryItem? get _category => categoryById(_cats, _categoryId);
+
+  /// Preguntas que puede usar la categoría: sus exclusivas + las de su grupo.
   List<Question> get _available => _bank.where((q) {
-        if (q.categoryId != _categoryId) return false;
+        if (!availableFor(q, _category)) return false;
         if (!q.isActive && !_selected.contains(q.id)) return false;
         if (_search.isNotEmpty &&
             !q.statement.toLowerCase().contains(_search.toLowerCase())) {
@@ -310,7 +317,13 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
                 if (v == _categoryId) return;
                 setState(() {
                   _categoryId = v;
-                  _selected = []; // las preguntas son de otra categoría
+                  // Se conservan las preguntas que la nueva categoría también
+                  // puede usar (ej. compartidas del mismo grupo)
+                  final cat = categoryById(_cats, v);
+                  _selected = _selected.where((id) {
+                    final q = _byId(id);
+                    return q != null && availableFor(q, cat);
+                  }).toList();
                 });
               },
             ),
@@ -389,7 +402,9 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      subtitle: Text('${q?.points ?? 0} pt(s)'),
+                      subtitle: Text(q == null
+                          ? '—'
+                          : '${scopeLabel(q, _cats, _groups)} · ${q.points} pt(s)'),
                       trailing: IconButton(
                         tooltip: 'Quitar',
                         icon: const Icon(Icons.close_rounded),
@@ -454,7 +469,7 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: Text(
-                  'No hay preguntas activas en esta categoría.',
+                  'No hay preguntas activas para esta categoría (ni exclusivas ni compartidas de su grupo).',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: CCColors.muted),
                 ),
@@ -474,7 +489,7 @@ class _QuizEditorScreenState extends State<QuizEditorScreen> {
                 title: Text(q.statement,
                     maxLines: 2, overflow: TextOverflow.ellipsis),
                 subtitle: Text(
-                  '${q.options.length} opciones · ${q.points} pt(s)'
+                  '${scopeLabel(q, _cats, _groups)} · ${q.options.length} opciones · ${q.points} pt(s)'
                   '${q.mediaType != null ? ' · ${q.mediaType == 'video' ? '🎬' : '🖼️'}' : ''}',
                 ),
               ),

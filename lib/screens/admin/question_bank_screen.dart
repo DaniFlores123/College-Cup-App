@@ -5,6 +5,7 @@ import '../../models/models.dart';
 import '../../services/api.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/question_scope.dart';
 
 /// Selector de categoría reutilizable (chips en escritorio, dropdown en móvil).
 class CategoryPicker extends StatelessWidget {
@@ -60,7 +61,9 @@ class CategoryPicker extends StatelessWidget {
 
 class QuestionBankScreen extends StatefulWidget {
   final String? initialCategoryId;
-  const QuestionBankScreen({super.key, this.initialCategoryId});
+  final String? initialGroupId;
+  const QuestionBankScreen(
+      {super.key, this.initialCategoryId, this.initialGroupId});
 
   @override
   State<QuestionBankScreen> createState() => _QuestionBankScreenState();
@@ -68,8 +71,12 @@ class QuestionBankScreen extends StatefulWidget {
 
 class _QuestionBankScreenState extends State<QuestionBankScreen> {
   List<CategoryItem> _cats = [];
+  List<QuestionGroup> _groups = [];
   List<Question> _questions = [];
-  String? _categoryId;
+
+  /// Filtro: null = todas · 'g:<id>' = compartidas de un grupo ·
+  /// 'c:<id>' = todo lo que puede usar una categoría.
+  String? _scope;
   String _search = '';
   bool _showInactive = false;
   bool _loading = true;
@@ -78,7 +85,11 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
   @override
   void initState() {
     super.initState();
-    _categoryId = widget.initialCategoryId;
+    if (widget.initialGroupId != null) {
+      _scope = 'g:${widget.initialGroupId}';
+    } else if (widget.initialCategoryId != null) {
+      _scope = 'c:${widget.initialCategoryId}';
+    }
     _load();
   }
 
@@ -88,20 +99,36 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
       _error = null;
     });
     try {
-      final r = await Future.wait([Api.categories(), Api.questions()]);
+      final r = await Future.wait(
+          [Api.categories(), Api.questions(), Api.questionGroups()]);
       _cats = r[0] as List<CategoryItem>;
       _questions = r[1] as List<Question>;
+      _groups = r[2] as List<QuestionGroup>;
     } catch (e) {
       _error = friendlyError(e);
     }
     if (mounted) setState(() => _loading = false);
   }
 
-  String _catName(String id) =>
-      _cats.where((c) => c.id == id).map((c) => c.name).firstOrNull ?? '—';
+  bool _matchesScope(Question q) {
+    final s = _scope;
+    if (s == null) return true;
+    final id = s.substring(2);
+    if (s.startsWith('g:')) return q.isShared && q.groupId == id;
+    return availableFor(q, categoryById(_cats, id));
+  }
+
+  /// Parámetros para "Nueva pregunta" según el filtro actual.
+  String get _newQuery {
+    final s = _scope;
+    if (s == null) return '';
+    return s.startsWith('g:')
+        ? '?group=${s.substring(2)}'
+        : '?category=${s.substring(2)}';
+  }
 
   List<Question> get _filtered => _questions.where((q) {
-        if (_categoryId != null && q.categoryId != _categoryId) return false;
+        if (!_matchesScope(q)) return false;
         if (!_showInactive && !q.isActive) return false;
         if (_search.isNotEmpty &&
             !q.statement.toLowerCase().contains(_search.toLowerCase())) {
@@ -152,8 +179,7 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
             title: 'Banco de preguntas',
             subtitle: 'Preguntas de opción múltiple que puedes usar en las evaluaciones.',
             trailing: FilledButton.icon(
-              onPressed: () => _open(
-                  '/admin/questions/new${_categoryId == null ? '' : '?category=$_categoryId'}'),
+              onPressed: () => _open('/admin/questions/new$_newQuery'),
               icon: const Icon(Icons.add_rounded),
               label: const Text('Nueva pregunta'),
             ),
@@ -172,11 +198,58 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
                   onPressed: _load, child: const Text('Reintentar')),
             )
           else ...[
-            CategoryPicker(
-              categories: _cats,
-              value: _categoryId,
-              onChanged: (v) => setState(() => _categoryId = v),
+            SizedBox(
+              width: context.isMobile ? double.infinity : 420,
+              child: DropdownButtonFormField<String?>(
+                initialValue: _scope,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Ver preguntas de',
+                  prefixIcon: Icon(Icons.filter_list_rounded),
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                      value: null, child: Text('Todas las preguntas')),
+                  if (_groups.isNotEmpty)
+                    const DropdownMenuItem<String?>(
+                      enabled: false,
+                      value: '__groups',
+                      child: Text('GRUPOS · preguntas compartidas',
+                          style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: sharedColor)),
+                    ),
+                  for (final g in _groups)
+                    DropdownMenuItem<String?>(
+                      value: 'g:${g.id}',
+                      child: Text('   ${g.name}'),
+                    ),
+                  const DropdownMenuItem<String?>(
+                    enabled: false,
+                    value: '__cats',
+                    child: Text('CATEGORÍAS · todo lo que puede usar',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: CCColors.primary)),
+                  ),
+                  for (final c in _cats)
+                    DropdownMenuItem<String?>(
+                      value: 'c:${c.id}',
+                      child: Text('   ${c.name}'),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _scope = v),
+              ),
             ),
+            if (_scope != null && _scope!.startsWith('c:')) ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Incluye las preguntas exclusivas de la categoría y las compartidas de su grupo.',
+                style: TextStyle(fontSize: 12, color: CCColors.muted),
+              ),
+            ],
             const SizedBox(height: 14),
             Wrap(
               spacing: 16,
@@ -213,7 +286,7 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
             for (final q in items) ...[
               _QuestionTile(
                 question: q,
-                categoryName: _catName(q.categoryId),
+                scope: ScopeChip(question: q, cats: _cats, groups: _groups),
                 onEdit: () => _open('/admin/questions/${q.id}'),
                 onToggle: () => _toggle(q),
                 onDelete: () => _delete(q),
@@ -229,14 +302,14 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
 
 class _QuestionTile extends StatelessWidget {
   final Question question;
-  final String categoryName;
+  final Widget scope;
   final VoidCallback onEdit;
   final VoidCallback onToggle;
   final VoidCallback onDelete;
 
   const _QuestionTile({
     required this.question,
-    required this.categoryName,
+    required this.scope,
     required this.onEdit,
     required this.onToggle,
     required this.onDelete,
@@ -262,7 +335,7 @@ class _QuestionTile extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Wrap(spacing: 6, runSpacing: 6, children: [
-                        StatusChip(label: categoryName, color: CCColors.primary),
+                        scope,
                         StatusChip(
                             label: '${q.points} pt(s)',
                             color: CCColors.warning),

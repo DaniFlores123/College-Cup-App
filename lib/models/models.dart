@@ -58,10 +58,33 @@ class CategoryItem {
   final String name;
   final String? description;
 
-  CategoryItem({required this.id, required this.name, this.description});
+  /// Grupo de preguntas compartidas al que pertenece (ej. "Fútbol 11").
+  final String? groupId;
 
-  factory CategoryItem.fromMap(Map<String, dynamic> m) =>
-      CategoryItem(id: m['id'], name: m['name'] ?? '', description: m['description']);
+  CategoryItem(
+      {required this.id, required this.name, this.description, this.groupId});
+
+  factory CategoryItem.fromMap(Map<String, dynamic> m) => CategoryItem(
+        id: m['id'],
+        name: m['name'] ?? '',
+        description: m['description'],
+        groupId: m['group_id'],
+      );
+}
+
+/// Grupo de categorías que comparten preguntas (ej. Fútbol 11, Fútbol 9, Voleibol).
+class QuestionGroup {
+  final String id;
+  final String name;
+  final String? description;
+
+  QuestionGroup({required this.id, required this.name, this.description});
+
+  factory QuestionGroup.fromMap(Map<String, dynamic> m) => QuestionGroup(
+        id: m['id'],
+        name: m['name'] ?? '',
+        description: m['description'],
+      );
 }
 
 class QuestionOption {
@@ -90,7 +113,12 @@ class QuestionOption {
 
 class Question {
   String? id;
+
+  /// Categoría dueña (solo si la pregunta es exclusiva de una categoría).
   String categoryId;
+
+  /// Grupo dueño (solo si la pregunta es compartida por un grupo).
+  String? groupId;
   String statement;
   String? mediaType; // 'image' | 'video' | null
   String? mediaUrl;
@@ -101,7 +129,8 @@ class Question {
 
   Question({
     this.id,
-    required this.categoryId,
+    this.categoryId = '',
+    this.groupId,
     this.statement = '',
     this.mediaType,
     this.mediaUrl,
@@ -111,6 +140,9 @@ class Question {
     List<QuestionOption>? options,
   }) : options = options ?? [];
 
+  /// true = compartida por todas las categorías de su grupo.
+  bool get isShared => (groupId ?? '').isNotEmpty;
+
   factory Question.fromMap(Map<String, dynamic> m) {
     final opts = (m['question_options'] as List? ?? m['options'] as List? ?? [])
         .map((e) => QuestionOption.fromMap(Map<String, dynamic>.from(e)))
@@ -119,6 +151,7 @@ class Question {
     return Question(
       id: m['id'],
       categoryId: m['category_id'] ?? '',
+      groupId: m['group_id'],
       statement: m['statement'] ?? '',
       mediaType: m['media_type'],
       mediaUrl: m['media_url'],

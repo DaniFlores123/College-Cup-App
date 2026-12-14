@@ -6,11 +6,14 @@ import '../../models/models.dart';
 import '../../services/api.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/common.dart';
+import '../../widgets/question_scope.dart';
 
 class QuestionEditorScreen extends StatefulWidget {
   final String? questionId;
   final String? categoryId;
-  const QuestionEditorScreen({super.key, this.questionId, this.categoryId});
+  final String? groupId;
+  const QuestionEditorScreen(
+      {super.key, this.questionId, this.categoryId, this.groupId});
 
   @override
   State<QuestionEditorScreen> createState() => _QuestionEditorScreenState();
@@ -19,6 +22,7 @@ class QuestionEditorScreen extends StatefulWidget {
 class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
   final _form = GlobalKey<FormState>();
   List<CategoryItem> _cats = [];
+  List<QuestionGroup> _groups = [];
   late Question _q;
   final List<String> _removedOptionIds = [];
 
@@ -55,9 +59,19 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
   Future<void> _load() async {
     try {
       _cats = await Api.categories();
+      _groups = await Api.questionGroups();
       if (_isNew) {
+        // Por defecto: compartida en el grupo de la categoría elegida
+        // (o en el grupo indicado / el primero que exista).
+        final cat = categoryById(_cats, widget.categoryId);
+        String? groupId = widget.groupId ?? cat?.groupId;
+        if (groupId == null && widget.categoryId == null && _groups.isNotEmpty) {
+          groupId = _groups.first.id;
+        }
         _q = Question(
-          categoryId: widget.categoryId ?? (_cats.isEmpty ? '' : _cats.first.id),
+          groupId: groupId,
+          categoryId: cat?.id ??
+              (groupId == null && _cats.isNotEmpty ? _cats.first.id : ''),
           options: [
             QuestionOption(isCorrect: true),
             QuestionOption(),
@@ -149,10 +163,18 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
 
     setState(() => _generating = true);
     try {
-      final category = _cats
-          .where((c) => c.id == _q.categoryId)
-          .map((c) => c.name)
-          .firstOrNull;
+      // Contexto de edad/nivel para la IA
+      String? category;
+      if (_q.isShared) {
+        final g = groupById(_groups, _q.groupId);
+        final names =
+            categoriesOfGroup(_cats, _q.groupId!).map((c) => c.name).join(', ');
+        category = g == null
+            ? null
+            : '${g.name}${names.isEmpty ? '' : ' (categorías: $names)'}';
+      } else {
+        category = categoryById(_cats, _q.categoryId)?.name;
+      }
       final url = _mediaUrl.text.trim();
       final type = url.isEmpty
           ? null
@@ -214,8 +236,8 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    if (_q.categoryId.isEmpty) {
-      showSnack(context, 'Selecciona una categoría', error: true);
+    if (_q.isShared ? (_q.groupId ?? '').isEmpty : _q.categoryId.isEmpty) {
+      showSnack(context, 'Elige un grupo o una categoría', error: true);
       return;
     }
     for (var i = 0; i < _q.options.length; i++) {
@@ -256,6 +278,89 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
     }
   }
 
+  /// ¿Quién puede usar la pregunta? Un grupo completo o una sola categoría.
+  Widget _scopeSelector() {
+    final shared = _q.isShared;
+    final groupCats =
+        shared ? categoriesOfGroup(_cats, _q.groupId!) : <CategoryItem>[];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_groups.isNotEmpty) ...[
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(
+                  value: true,
+                  label: Text('Compartida en un grupo'),
+                  icon: Icon(Icons.groups_rounded)),
+              ButtonSegment(
+                  value: false,
+                  label: Text('Solo una categoría'),
+                  icon: Icon(Icons.person_pin_rounded)),
+            ],
+            selected: {shared},
+            onSelectionChanged: (s) => setState(() {
+              if (s.first) {
+                final cat = categoryById(_cats, _q.categoryId);
+                _q.groupId = cat?.groupId ?? _groups.first.id;
+              } else {
+                final prevGroup = _q.groupId;
+                _q.groupId = null;
+                if (_q.categoryId.isEmpty) {
+                  final inGroup = prevGroup == null
+                      ? <CategoryItem>[]
+                      : categoriesOfGroup(_cats, prevGroup);
+                  _q.categoryId = inGroup.isNotEmpty
+                      ? inGroup.first.id
+                      : (_cats.isEmpty ? '' : _cats.first.id);
+                }
+              }
+            }),
+          ),
+          const SizedBox(height: 14),
+        ],
+        if (shared)
+          DropdownButtonFormField<String>(
+            key: const ValueKey('scope-group'),
+            initialValue: _q.groupId,
+            isExpanded: true,
+            decoration: InputDecoration(
+              labelText: 'Grupo',
+              prefixIcon: const Icon(Icons.groups_rounded),
+              helperText: groupCats.isEmpty
+                  ? 'Este grupo aún no tiene categorías'
+                  : 'La podrán usar: ${groupCats.map((c) => c.name).join(', ')}',
+              helperMaxLines: 2,
+            ),
+            items: [
+              for (final g in _groups)
+                DropdownMenuItem(value: g.id, child: Text(g.name)),
+            ],
+            onChanged: (v) => setState(() => _q.groupId = v),
+            validator: (v) => v == null ? 'Selecciona un grupo' : null,
+          )
+        else
+          DropdownButtonFormField<String>(
+            key: const ValueKey('scope-cat'),
+            initialValue: _q.categoryId.isEmpty ? null : _q.categoryId,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Categoría',
+              prefixIcon: Icon(Icons.category_outlined),
+              helperText: 'Solo la podrá usar esta categoría',
+            ),
+            items: [
+              for (final c in _cats)
+                DropdownMenuItem(value: c.id, child: Text(c.name)),
+            ],
+            onChanged: (v) => setState(() => _q.categoryId = v ?? ''),
+            validator: (v) => v == null ? 'Selecciona una categoría' : null,
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -291,19 +396,7 @@ class _QuestionEditorScreenState extends State<QuestionEditorScreen> {
             _Section(
               title: '1. Pregunta',
               child: Column(children: [
-                DropdownButtonFormField<String>(
-                  initialValue: _q.categoryId.isEmpty ? null : _q.categoryId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                      labelText: 'Categoría',
-                      prefixIcon: Icon(Icons.category_outlined)),
-                  items: [
-                    for (final c in _cats)
-                      DropdownMenuItem(value: c.id, child: Text(c.name)),
-                  ],
-                  onChanged: (v) => setState(() => _q.categoryId = v ?? ''),
-                  validator: (v) => v == null ? 'Selecciona una categoría' : null,
-                ),
+                _scopeSelector(),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _statement,
